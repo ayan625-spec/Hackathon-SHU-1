@@ -1,24 +1,22 @@
-import asyncio
-import json
-from typing import Dict, Any
-
-_TIMEOUT = 120  # seconds
+from scanners.runtime import normalized_path, read_report
+from utils.process_runner import python_tool
 
 
 class BanditScanner:
-    async def scan(self, repo_path: str) -> Dict[str, Any]:
-        cmd = ["bandit", "-r", repo_path, "-f", "json", "-q"]
-        try:
-            process = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            stdout, _ = await asyncio.wait_for(process.communicate(), timeout=_TIMEOUT)
-            return json.loads(stdout.decode()) if stdout else {"results": []}
-        except asyncio.TimeoutError:
-            print(f"[Bandit] Timed out after {_TIMEOUT}s")
-            return {"results": []}
-        except Exception as e:
-            print(f"[Bandit] Error: {e}")
-            return {"results": []}
+    finding_exit_codes = {1}
+
+    def scan(self, root, paths):
+        report, code, stderr = read_report(
+            [*python_tool("bandit"), "-r", root.name, "-f", "json", "-q", "--ignore-nosec"],
+            90, cwd=root.parent, accepted=(0, 1),
+        )
+        if not isinstance(report["results"], list) or not isinstance(report["errors"], list):
+            raise ValueError("Unexpected Bandit report")
+        total = report["metrics"]["_totals"]["loc"]
+        scanned = {normalized_path(path, root) for path in report["metrics"] if path != "_totals"}
+        warning = "Bandit could not parse one or more Python files." if report["errors"] else ""
+        if set(paths) - scanned and not warning:
+            warning = "Bandit did not report scanning one or more applicable Python files."
+        if total <= 0 and not warning:
+            warning = "Bandit did not analyze any Python source lines."
+        return report, code, stderr, warning

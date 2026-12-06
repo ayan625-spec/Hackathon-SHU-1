@@ -1,59 +1,57 @@
-from typing import List, Dict, Any
+import math
+from collections import Counter
+
+from utils.severity_classifier import SEVERITIES
+
+PENALTIES = {"critical": (15, 60), "high": (5, 30), "medium": (2, 20), "low": (.5, 10)}
+CONFIDENCE_WEIGHT = {"low": .5, "medium": .8}
+SCORING_EXPLANATION = (
+    "The score starts at 100. Deductions per finding are 15 for critical (cap 60), 5 for high (cap 30), "
+    "2 for medium (cap 20), 0.5 for low (cap 10), and 20 for each secret (cap 40). "
+    "Static security findings use 50% of the severity deduction for low confidence and 80% for medium "
+    "confidence. High and unknown confidence use the full deduction. Secrets receive one deduction each. "
+    "Code quality and informational findings carry no deduction. "
+    "A score describes the observed snapshot and enabled rules."
+)
+
 
 class HealthScoreEngine:
     @staticmethod
-    def calculate_score(findings: List[Dict[str, Any]]) -> Dict[str, Any]:
-        # --- Counters only (no penalty logic here) ---
-        critical_count = 0
-        high_count = 0
-        medium_count = 0
-        low_count = 0
-        secret_leaks = 0
-
-        for f in findings:
-            sev = f.get("severity", "low").lower()
-            if f.get("category") == "secrets":
-                secret_leaks += 1
-            elif sev == "critical":
-                critical_count += 1
-            elif sev == "high":
-                high_count += 1
-            elif sev == "medium":
-                medium_count += 1
-            elif sev == "low":
-                low_count += 1  # count only — penalty calculated below
-
-        # --- Penalty calculation (single source of truth, with caps) ---
-        critical_penalty = min(critical_count * 15, 60)
-        high_penalty     = min(high_count * 5,      30)
-        medium_penalty   = min(medium_count * 2,    20)
-        low_penalty      = min(low_count * 0.5,     10)
-        secret_penalty   = min(secret_leaks * 20,   40)
-
-        total_penalty = (
-            critical_penalty
-            + high_penalty
-            + medium_penalty
-            + low_penalty
-            + secret_penalty
-        )
-
-        score = max(0, min(100, 100 - total_penalty))
-
-        if score >= 90:   grade = "A"
-        elif score >= 75: grade = "B"
-        elif score >= 60: grade = "C"
-        elif score >= 40: grade = "D"
-        else:             grade = "F"
-
-        return {
-            "score": int(score),
-            "grade": grade,
-            "counts": {
-                "critical": critical_count,
-                "high":     high_count,
-                "medium":   medium_count,
-                "low":      low_count,
-                "secrets":  secret_leaks,
-            },
-        }
+    def calculate_score(findings, scanners=(), *, omitted_files=0, has_source=False, unsupported_languages=()):
+        tally = Counter(finding["severity"] for finding in findings)
+        secrets = sum(finding["category"] == "secrets" for finding in findings)
+        counts = {severity: tally[severity] for severity in SEVERITIES}
+        counts["secrets"] = secrets
+        required = [entry for entry in scanners if entry["required"]]
+        successful = sum(entry["status"] == "success" for entry in required)
+        coverage = {"successful": successful, "required": len(required),
+                    "percent": round(100 * successful / len(required)) if required else 0}
+        reasons = []
+        if not required or successful != len(required):
+            reasons.append("One or more required scanners did not complete.")
+        if not has_source:
+            reasons.append("No source files matched the configured static analysis rules.")
+        if omitted_files:
+            reasons.append(f"{omitted_files} tracked entries were outside snapshot limits or unsupported.")
+        if unsupported_languages:
+            reasons.append(f"Static analysis rules do not cover {', '.join(unsupported_languages)}.")
+        unrated = sum(finding["category"] == "dependency" and finding["severity"] == "informational"
+                      for finding in findings)
+        if unrated:
+            reasons.append(f"{unrated} dependency advisories lack a risk rating.")
+        score = grade = None
+        if not reasons:
+            security = Counter()
+            for finding in findings:
+                if finding["category"] == "security":
+                    security[finding["severity"]] += CONFIDENCE_WEIGHT.get(finding.get("confidence"), 1)
+                elif finding["category"] == "dependency":
+                    security[finding["severity"]] += 1
+            deduction = min(secrets * 20, 40)
+            deduction += sum(min(security[level] * weight, cap)
+                             for level, (weight, cap) in PENALTIES.items())
+            score = max(0, math.floor(100 - deduction))
+            grade = next(letter for minimum, letter in [(90, "A"), (75, "B"), (60, "C"), (40, "D"), (0, "F")]
+                         if score >= minimum)
+        return {"score": score, "grade": grade, "counts": counts, "coverage": coverage,
+                "scoring_reasons": reasons, "scoring_explanation": SCORING_EXPLANATION}

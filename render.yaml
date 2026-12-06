@@ -1,0 +1,34 @@
+previews:
+  generation: "off"
+
+services:
+  - type: web
+    name: devflow-sentinel-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: 1c-2g
+    numInstances: 1
+    healthCheckPath: /health
+    autoDeployTrigger: "off"
+    envVars:
+      - key: DEVFLOW_MODE
+        value: production
+      - key: DEVFLOW_SCAN_WORKERS
+        value: "1"
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: DEVFLOW_ACCESS_KEYS
+        sync: false
+      - key: APPWRITE_ENDPOINT
+        sync: false
+      - key: APPWRITE_PROJECT_ID
+        sync: false
+      - key: APPWRITE_API_KEY
+        sync: false
+      - key: APPWRITE_DATABASE_ID
+        sync: false
+      - key: APPWRITE_SCANS_TABLE_ID
+        sync: false
+      - key: APPWRITE_REPORTS_BUCKET_ID
+        sync: false

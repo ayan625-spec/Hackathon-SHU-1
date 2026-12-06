@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Security Overview | DevFlow Sentinel</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/mark.svg">
+  <link rel="stylesheet" href="/assets/console.css">
+  <!-- deployment configuration -->
+  <script src="/assets/console.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="topbar">
+    <button type="button" class="icon-button menu-toggle" id="menu-toggle" aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false">
+      <svg aria-hidden="true"><use href="/assets/icons.svg#menu"></use></svg>
+    </button>
+    <div class="breadcrumb" id="breadcrumb">Security Overview</div>
+    <button type="button" class="connection" id="connection" title="Check API connectivity">
+      <span class="connection-dot"></span><span id="connection-label">Checking API</span>
+    </button>
+  </header>
+  <aside id="sidebar" class="sidebar">
+    <a href="#overview" class="brand">
+      <img src="/assets/mark.svg" width="35" height="35" alt="">
+      <span><strong>DevFlow Sentinel</strong><small>Security workspace</small></span>
+    </a>
+    <nav id="navigation" aria-label="Workspace"></nav>
+    <div class="sidebar-footer">
+      <svg aria-hidden="true"><use href="/assets/icons.svg#database"></use></svg><span id="workspace-label">Local workspace</span>
+      <button type="button" id="sign-out" hidden>Sign out</button>
+    </div>
+  </aside>
+  <button type="button" id="nav-overlay" class="nav-overlay" aria-label="Close navigation" hidden></button>
+  <main class="workspace" id="main" tabindex="-1">
+    <div class="content" id="view"><p class="panel">Loading the security workspace…</p></div>
+  </main>
+  <dialog id="finding-detail" class="drawer" aria-labelledby="detail-title">
+    <div id="detail-content"></div>
+  </dialog>
+  <dialog id="workspace-access" aria-labelledby="access-title">
+    <form id="access-form">
+      <h1 id="access-title">Sign in</h1>
+      <label for="access-token">Workspace access token</label>
+      <input id="access-token" type="password" autocomplete="off" required maxlength="43" spellcheck="false">
+      <p id="access-error" role="alert"></p>
+      <button class="button primary" type="submit">Sign in</button>
+    </form>
+  </dialog>
+  <div class="announcement" id="announcement" role="status"></div>
+  <noscript><p>Enable JavaScript to use the console. The API documentation is available at <a href="/docs">/docs</a>.</p></noscript>
+</body>
+</html>

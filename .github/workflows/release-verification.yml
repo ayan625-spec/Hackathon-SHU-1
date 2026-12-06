@@ -1,0 +1,35 @@
+name: Release verification
+
+on:
+  pull_request:
+  push:
+    branches: [develop, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Build the static Vercel output
+        env:
+          DEVFLOW_PUBLIC_API_ORIGIN: https://api.example.invalid
+        run: node frontend/build.mjs
+      - name: Build Linux images
+        run: |
+          docker build --check --platform linux/amd64 .
+          docker build --platform linux/amd64 --target verification --tag devflow-sentinel:verify .
+          docker build --platform linux/amd64 --target production --tag devflow-sentinel:local .
+      - name: Run unit tests and native scanner fixture
+        run: |
+          limits=(--memory 4g --cpus 2 --pids-limit 256 --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp:rw,nosuid,nodev,size=512m)
+          docker run --rm "${limits[@]}" -e DEVFLOW_MODE=local -e DEVFLOW_DB_PATH=/tmp/tests.sqlite3 devflow-sentinel:verify python -m unittest discover -s tests -v
+          docker run --rm "${limits[@]}" -e DEVFLOW_MODE=local devflow-sentinel:verify python -m tests.scanner_smoke --require-native
+      - name: Verify the production image, API and persistent volume
+        run: python3 -m tests.container_smoke --memory-bytes 2000000000 --cpus 1
