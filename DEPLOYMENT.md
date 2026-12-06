@@ -1,5 +1,7 @@
 # Production deployment
 
+For the personal zero-cost deployment, use [Zero-cost portfolio deployment](PORTFOLIO-DEPLOYMENT.md). The split-host instructions below describe the existing Docker fallback and include paid plans.
+
 Vercel serves the existing static console. The browser calls an HTTPS FastAPI service running the Docker image on Render or Railway. FastAPI authenticates each request and stores completed reports in Appwrite. Gemini runs on the backend when configured. Local mode serves the same UI from FastAPI and uses SQLite.
 
 ## 1. Create the Appwrite data store

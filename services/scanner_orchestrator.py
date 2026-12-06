@@ -200,7 +200,8 @@ class ScannerOrchestrator:
                 "radon": (source, python_paths, "No Python files."),
                 "osv-scanner": (dependencies, manifests, "No supported dependency lockfile or SBOM is present."),
             }
-            with ThreadPoolExecutor(max_workers=len(SCANNERS)) as workers:
+            worker_count = 2 if os.getenv("DEVFLOW_VERCEL") == "1" else len(SCANNERS)
+            with ThreadPoolExecutor(max_workers=worker_count) as workers:
                 pending = {}
                 for name, (path, targets, skip_message) in assignments.items():
                     if not targets:

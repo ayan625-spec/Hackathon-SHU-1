@@ -2,12 +2,14 @@
 
 DevFlow Sentinel scans public GitHub repositories and reports findings alongside scanner coverage. The responsive HTML, CSS and JavaScript console is served by FastAPI and has no Node dependencies. A Streamlit launcher remains available on port 8501.
 
-For Vercel, Docker-based hosting and Appwrite, see [Production deployment](DEPLOYMENT.md).
+For the Vercel Hobby candidate, see [Zero-cost portfolio deployment](PORTFOLIO-DEPLOYMENT.md). For the Docker fallback and Appwrite setup, see [Production deployment](DEPLOYMENT.md).
 For the latest tested release gates, see [Release verification](RELEASE-VERIFICATION.md).
 
 ## Architecture
 
 The static console submits a repository revision to FastAPI and polls the scan job. A bounded worker pool fetches an HTTPS Git snapshot and stages its regular files. The scanner orchestrator runs applicable tools, merges their findings and records each coverage outcome. The scoring service grades snapshots with complete required coverage. Local mode writes reports to SQLite. The deployed API uses owner-scoped Appwrite rows and private report files. Gemini receives normalized report context only when configured.
+
+**Portfolio summary.** Built a DevSecOps scanner that orchestrates six analysis tools, reports coverage and deduplicated findings, and provides an authenticated FastAPI dashboard with private Appwrite storage, exportable reports, and Gemini-assisted remediation.
 
 ## Windows setup
 

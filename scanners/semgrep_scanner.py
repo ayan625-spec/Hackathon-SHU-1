@@ -50,6 +50,7 @@ class SemgrepScanner:
     finding_exit_codes = set()
 
     def scan(self, root, paths):
+        jobs = "1" if os.getenv("DEVFLOW_VERCEL") == "1" else "2"
         env = scanner_environment()
         env.update(XDG_CONFIG_HOME=str(root.parent), SEMGREP_LOG_FILE=str(root.parent / "semgrep.log"),
                    SEMGREP_SEND_METRICS="off", SEMGREP_SETTINGS_FILE=str(root.parent / "semgrep-settings.yml"),
@@ -58,7 +59,7 @@ class SemgrepScanner:
             [*semgrep_launch(), "scan", "--config", str(PROJECT_ROOT / "scanners" / "semgrep-rules.yml"),
              "--json", "--quiet", "--metrics=off", "--disable-version-check", "--disable-nosem",
              "--no-git-ignore", "--x-ignore-semgrepignore-files", "--no-rewrite-rule-ids", "--timeout=10", "--timeout-threshold=1",
-             "--max-target-bytes=4194304", "--jobs=2", root.name],
+             "--max-target-bytes=4194304", f"--jobs={jobs}", root.name],
             150, cwd=root.parent, env=env,
         )
         if not isinstance(report["results"], list) or not isinstance(report["errors"], list):

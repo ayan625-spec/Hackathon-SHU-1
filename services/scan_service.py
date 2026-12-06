@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
 from app_db.cloud import CloudPublicationError, CloudStorageError
+from app_db.serverless import FreeTierLimit
 from backend.models.scan_models import ScanResult
 from services.github_service import GitHubService, RepositoryError
 from services.health_score_engine import HealthScoreEngine
@@ -18,7 +19,8 @@ LOGGER = logging.getLogger(__name__)
 
 
 class ScanService:
-    def __init__(self, database, appwrite, ai, *, workers=2, cloud=False, queue_size=0, deadline=300):
+    def __init__(self, database, appwrite, ai, *, workers=2, cloud=False, queue_size=0, deadline=300,
+                 durable_progress=False):
         self.database = database
         self.appwrite = appwrite
         self.ai = ai
@@ -26,6 +28,7 @@ class ScanService:
         self.executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="devflow-scan")
         self.slots = threading.BoundedSemaphore(workers + queue_size)
         self.deadline = deadline
+        self.durable_progress = durable_progress
         self.lock = threading.Lock()
         self.jobs = {}
         self.tasks = {}
@@ -45,6 +48,17 @@ class ScanService:
             if self.jobs[scan_id]["state"] == "cancelling" and changes.get("state") in {"cloning", "scanning", "reporting"}:
                 raise ScanInterrupted("cancelled")
             self.jobs[scan_id].update(changes)
+        if self.durable_progress:
+            try:
+                self.database.update_progress(scan_id, changes)
+            except CloudStorageError:
+                LOGGER.warning("Could not persist progress for scan %s", scan_id)
+
+    def _remote_cancelled(self, scan_id, owner):
+        try:
+            return self.database.cancellation_requested(scan_id, owner)
+        except CloudStorageError:
+            return False
 
     def start(self, request):
         if not self.slots.acquire(blocking=False):
@@ -66,7 +80,8 @@ class ScanService:
                                       "message": "Waiting for a scan worker.", "scanners": []}
             if self.cloud:
                 self.database.start_job(scan_id, owner, request.repo_url, datetime.now(UTC).isoformat())
-            control = ScanControl(self.deadline)
+            probe = (lambda: self._remote_cancelled(scan_id, owner)) if self.durable_progress else None
+            control = ScanControl(self.deadline, cancellation_probe=probe)
             with self.lock:
                 if self.closing:
                     raise RepositoryError("The scan service is shutting down. Try again shortly.", 503)
@@ -79,6 +94,8 @@ class ScanService:
             self.slots.release()
             if isinstance(error, RepositoryError):
                 raise
+            if isinstance(error, FreeTierLimit):
+                raise RepositoryError(str(error), 429) from None
             raise RepositoryError("Could not queue the scan. Try again shortly.", 503) from error
         return self.status(scan_id, owner if self.cloud else None), future
 

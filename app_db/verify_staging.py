@@ -31,6 +31,10 @@ PINNED_AI_SAMPLE = {
     "repo_url": "https://github.com/nextjs/saas-starter",
     "commit": "6e33e58b1e553a41fe22e6b941a7229a002de361",
 }
+PINNED_SERVERLESS_SAMPLE = {
+    "repo_url": "https://github.com/pallets/werkzeug",
+    "commit": "0f43c6ebd426039e4b99ec22535c2c8a2ec2f69f",
+}
 
 
 class StagingVerificationError(RuntimeError):
@@ -49,10 +53,14 @@ def staging_settings(path):
 
 
 def _serve(listener, settings, stop):
+    import asyncio
     import uvicorn
 
     os.environ.update(settings)
     from backend.main import app
+    if settings.get("DEVFLOW_VERCEL") == "1":
+        # Local harness only. The Vercel entry point supplies its invocation hook.
+        app.state.keep_scan_alive = asyncio.create_task
 
     server = uvicorn.Server(uvicorn.Config(app, workers=1, proxy_headers=False, access_log=False,
                                            timeout_graceful_shutdown=20, log_level="critical"))
@@ -76,7 +84,7 @@ def _running_api(settings):
         worker.start()
         try:
             with httpx.Client(base_url=url, timeout=8, follow_redirects=False, trust_env=False) as client:
-                deadline = time.monotonic() + 30
+                deadline = time.monotonic() + 60
                 while worker.is_alive() and time.monotonic() < deadline:
                     try:
                         if client.get("/health", timeout=1).status_code == 200:
@@ -85,7 +93,8 @@ def _running_api(settings):
                         pass
                     time.sleep(.25)
                 else:
-                    raise StagingVerificationError("The staging API did not become healthy.")
+                    status = f"exit {worker.exitcode}" if worker.exitcode is not None else "startup timeout"
+                    raise StagingVerificationError(f"The staging API did not become healthy ({status}).")
                 yield client
         finally:
             stop.set()
@@ -175,11 +184,12 @@ def _cleanup(database, scan_id, owner):
         raise StagingVerificationError("Appwrite still returns data for the deleted verifier record.")
 
 
-def verify_staging(settings, *, gemini=None):
+def verify_staging(settings, *, gemini=None, serverless=False):
     owner = f"release-check-{secrets.token_hex(10)}"
     owner_token, other_token = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-    sample = PINNED_AI_SAMPLE if gemini else PINNED_SAMPLE
+    sample = PINNED_SERVERLESS_SAMPLE if serverless else (PINNED_AI_SAMPLE if gemini else PINNED_SAMPLE)
     api_settings = {**settings, "APPWRITE_SCHEMA_API_KEY": "", "DEVFLOW_MODE": "production",
+                    "DEVFLOW_VERCEL": "1" if serverless else "0",
                     "DEVFLOW_SCAN_WORKERS": "1",
                     "ALLOWED_ORIGINS": ORIGIN, "GEMINI_API_KEY": "", "GEMINI_MODEL": "",
                     **(gemini or {}),
@@ -197,16 +207,26 @@ def verify_staging(settings, *, gemini=None):
             with _running_api(api_settings) as client:
                 _expect(client.get("/api/settings"), 401, "Anonymous API restriction")
                 signed = _expect(client.get("/api/settings", headers=headers), 200, "Bearer authentication")
-                if signed.json().get("persistence") != "Appwrite" or signed.headers.get("access-control-allow-origin") != ORIGIN:
-                    raise StagingVerificationError("Appwrite production mode or the expected CORS origin is missing.")
+                allowed_origin = None if serverless else ORIGIN
+                if signed.json().get("persistence") != "Appwrite" or signed.headers.get("access-control-allow-origin") != allowed_origin:
+                    raise StagingVerificationError("Appwrite production mode or the expected origin policy is missing.")
                 created = _expect(client.post("/api/scans", json=sample, headers=headers), 202, "Scan creation").json()
                 candidate = created.get("id", "")
                 if not isinstance(candidate, str) or not re.fullmatch(r"[a-f0-9]{32}", candidate):
                     raise StagingVerificationError("The API did not return a valid verifier report ID.")
                 scan_id = candidate
                 path = f"/api/scans/{scan_id}"
+                if serverless:
+                    with _running_api(api_settings) as competing:
+                        _expect(competing.get(path + "/status", headers=headers), 200, "Durable job status across processes")
+                        _expect(competing.post("/api/scans", json=sample, headers=other_headers), 429,
+                                "Global scan limit across processes")
                 _wait_for_report(client, path, headers)
                 first = _check_reports(client, path, scan_id, owner, sample["commit"], headers, other_headers)
+                if serverless and (first["coverage"]["successful"] != 5 or first["coverage"]["required"] != 5
+                                   or len(first["scanners"]) != 6
+                                   or any(result["status"] != "success" for result in first["scanners"])):
+                    raise StagingVerificationError("The serverless reference scan did not reach full scanner coverage.")
                 _check_private_storage(database, scan_id, settings["APPWRITE_PROJECT_ID"])
             with _running_api(api_settings) as client:
                 if _check_reports(client, path, scan_id, owner, sample["commit"], headers, other_headers) != first:
@@ -222,6 +242,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--env-file", type=Path, default=PROJECT_ROOT / ".env.staging")
     parser.add_argument("--verify-gemini", action="store_true", help="Verify a persisted AI summary and remediation.")
+    parser.add_argument("--serverless", action="store_true", help="Exercise durable Appwrite jobs in the loopback harness.")
     args = parser.parse_args()
     try:
         settings = staging_settings(args.env_file)
@@ -231,7 +252,7 @@ def main():
             gemini = {name: (values.get(name) or "").strip() for name in ("GEMINI_API_KEY", "GEMINI_MODEL")}
             if not all(gemini.values()) or len(gemini["GEMINI_API_KEY"]) < 2:
                 raise StagingVerificationError("Set the complete Gemini key and a verified model in the staging file.")
-        verify_staging(settings, gemini=gemini)
+        verify_staging(settings, gemini=gemini, serverless=args.serverless)
     except (StagingVerificationError, CloudStorageError) as error:
         parser.exit(1, f"Appwrite staging verification failed: {error}\n")
     except (httpx.HTTPError, OSError, ValueError, KeyError, RuntimeError) as error:

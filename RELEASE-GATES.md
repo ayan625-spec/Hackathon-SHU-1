@@ -1,5 +1,7 @@
 # DevFlow Sentinel release gates
 
+The separate [zero-cost portfolio deployment](PORTFOLIO-DEPLOYMENT.md) is the current Vercel Hobby candidate. This report covers the earlier Docker release and its verified staging baseline.
+
 **December 7, 2026 · Live staging passed. Public release on hold.** Gemini and Appwrite worked through the production-mode Linux container. Six dependency advisories and a historical Appwrite credential require a release decision. Hosted deployment needs approval and verification.
 
 ## Dependency security

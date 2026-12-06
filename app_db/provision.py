@@ -7,6 +7,7 @@ import httpx
 from dotenv import dotenv_values, load_dotenv
 
 from app_db.cloud import APPWRITE_RESOURCE_SETTINGS, MAX_COMPRESSED, AppwriteReportDatabase, CloudStorageError
+from app_db.serverless import FREE_FILE_BYTES
 from utils.process_runner import PROJECT_ROOT
 
 
@@ -26,13 +27,23 @@ COLUMNS = (
 )
 INDEX = {"key": "owner_status_date", "type": "key", "columns": ["owner", "status", "scanned_at"],
          "orders": ["ASC", "ASC", "DESC"]}
+SERVERLESS_COLUMNS = (
+    ("active_slot", "boolean", False, {}),
+    ("cancel_requested", "boolean", False, {}),
+    ("scanner_progress", "varchar", False, {"size": 8192}),
+)
+SERVERLESS_INDEXES = (
+    {"key": "one_scan_at_a_time", "type": "unique", "columns": ["active_slot"], "orders": ["ASC"]},
+    {"key": "scan_quota_date", "type": "key", "columns": ["scanned_at"], "orders": ["ASC"]},
+)
 
 
 class AppwriteProvisioner:
-    def __init__(self, database, *, apply=False, bucket_file_limit=MAX_COMPRESSED):
+    def __init__(self, database, *, apply=False, bucket_file_limit=MAX_COMPRESSED, serverless=False):
         self.database = database
         self.apply = apply
         self.bucket_file_limit = bucket_file_limit
+        self.serverless = serverless
 
     def _call(self, method, path, *, data=None):
         try:
@@ -72,15 +83,18 @@ class AppwriteProvisioner:
                      {"tableId": db.table_id, "name": "Scan reports", "permissions": [], "rowSecurity": False},
                      lambda item: item.get("$permissions") == [] and item.get("rowSecurity") is False
                      and item.get("enabled") is True)
-        for column, kind, required, options in COLUMNS:
+        columns = (*COLUMNS, *SERVERLESS_COLUMNS) if self.serverless else COLUMNS
+        for column, kind, required, options in columns:
             data = {"key": column, "required": required, **options}
             self._ensure(f"{db.table_path}/columns/{column}", f"{db.table_path}/columns/{kind}", data,
                          lambda item: item.get("type") in ({"varchar", "string"} if kind == "varchar" else {kind})
                          and item.get("required") == required and item.get("array") is False
                          and all(item.get(key) == value for key, value in options.items()), async_resource=True)
-        self._ensure(f"{db.table_path}/indexes/{INDEX['key']}", f"{db.table_path}/indexes", INDEX,
-                     lambda item: all(item.get(key) == INDEX[key] for key in ("type", "columns", "orders")),
-                     async_resource=True)
+        indexes = (INDEX, *SERVERLESS_INDEXES) if self.serverless else (INDEX,)
+        for index in indexes:
+            self._ensure(f"{db.table_path}/indexes/{index['key']}", f"{db.table_path}/indexes", index,
+                         lambda item: all(item.get(key) == index[key] for key in ("type", "columns", "orders")),
+                         async_resource=True)
         self._ensure(db.bucket_path, "/storage/buckets",
                      {"bucketId": db.bucket_id, "name": "Scan reports", "permissions": [], "fileSecurity": False,
                       "maximumFileSize": self.bucket_file_limit, "allowedFileExtensions": ["gz"], "compression": "none",
@@ -88,7 +102,8 @@ class AppwriteProvisioner:
                      lambda item: item.get("$permissions") == [] and item.get("fileSecurity") is False
                      and item.get("enabled") is True and item.get("allowedFileExtensions") == ["gz"]
                      and item.get("encryption") is True
-                     and item.get("maximumFileSize", 0) >= self.bucket_file_limit)
+                     and (item.get("maximumFileSize") == self.bucket_file_limit if self.serverless
+                          else item.get("maximumFileSize", 0) >= self.bucket_file_limit))
 
 
 def main():
@@ -97,7 +112,10 @@ def main():
     parser.add_argument("--env-file", help="Use only the Appwrite settings from this private file.")
     parser.add_argument("--bucket-file-limit", type=int, default=MAX_COMPRESSED,
                         help="Minimum bucket file size limit in bytes. Default: 64 MiB.")
+    parser.add_argument("--serverless", action="store_true", help="Provision durable scan locks and the exact Free bucket limit.")
     args = parser.parse_args()
+    if args.serverless:
+        args.bucket_file_limit = FREE_FILE_BYTES
     if not 1 <= args.bucket_file_limit <= MAX_COMPRESSED:
         parser.error("--bucket-file-limit must be between 1 byte and 64 MiB.")
     if args.env_file:
@@ -109,7 +127,8 @@ def main():
     try:
         database = AppwriteReportDatabase(key_variable="APPWRITE_SCHEMA_API_KEY")
         with database.client:
-            AppwriteProvisioner(database, apply=args.apply, bucket_file_limit=args.bucket_file_limit).run()
+            AppwriteProvisioner(database, apply=args.apply, bucket_file_limit=args.bucket_file_limit,
+                                serverless=args.serverless).run()
     except (CloudStorageError, RuntimeError) as error:
         parser.exit(1, f"{error}\n")
     print("Verified private Appwrite database, scan table, columns, history index and report bucket.")

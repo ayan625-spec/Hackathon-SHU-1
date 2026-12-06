@@ -39,6 +39,9 @@ def query(method, attribute=None, values=None):
 class AppwriteReportDatabase:
     """Keep an owner-scoped index in Appwrite TablesDB and full reports in Storage."""
 
+    compressed_limit = MAX_COMPRESSED
+    terminal_fields = {}
+
     def __init__(self, *, key_variable="APPWRITE_API_KEY"):
         endpoint = os.getenv("APPWRITE_ENDPOINT", "").rstrip("/")
         parsed = urlsplit(endpoint)
@@ -105,8 +108,9 @@ class AppwriteReportDatabase:
         self._request("POST", self.rows, json={"rowId": scan_id, "data": row, "permissions": []})
 
     def fail_job(self, scan_id, message, status):
-        self._request("PATCH", f"{self.rows}/{scan_id}",
-                      json={"data": {"status": "failed", "error_message": message, "error_status": status}})
+        self._request("PATCH", f"{self.rows}/{scan_id}", json={"data": {
+            "status": "failed", "error_message": message, "error_status": status, **self.terminal_fields,
+        }})
 
     def save(self, report):
         scan_id = report["id"]
@@ -114,7 +118,7 @@ class AppwriteReportDatabase:
         if len(payload) > MAX_REPORT:
             raise CloudStorageError("The report exceeds the configured storage limit.")
         compressed = gzip.compress(payload, compresslevel=3)
-        if len(compressed) > MAX_COMPRESSED:
+        if len(compressed) > self.compressed_limit:
             raise CloudStorageError("The compressed report exceeds the configured storage limit.")
         try:
             self._upload(scan_id, compressed)
@@ -127,6 +131,7 @@ class AppwriteReportDatabase:
         row = {field: report[field] for field in HISTORY_FIELDS[:6]}
         row.update(owner=report["user_id"], coverage_percent=report["coverage"]["percent"],
                    finding_count=len(report["findings"]), report_sha256=hashlib.sha256(payload).hexdigest())
+        row.update(self.terminal_fields)
         # Keep the private file if the index request's response is lost after Appwrite writes it.
         try:
             self._request("PATCH", f"{self.rows}/{scan_id}", json={"data": row})
@@ -156,7 +161,7 @@ class AppwriteReportDatabase:
                 response.raise_for_status()
                 compressed = io.BytesIO()
                 for chunk in response.iter_bytes(65536):
-                    if compressed.tell() + len(chunk) > MAX_COMPRESSED:
+                    if compressed.tell() + len(chunk) > self.compressed_limit:
                         raise CloudStorageError("The stored report exceeds the configured storage limit.")
                     compressed.write(chunk)
             compressed.seek(0)
