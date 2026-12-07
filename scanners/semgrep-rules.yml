@@ -1,0 +1,188 @@
+rules:
+  - id: css-insecure-import
+    languages: [generic]
+    paths:
+      include: ["*.css"]
+    severity: WARNING
+    message: A stylesheet imports a resource over plain HTTP.
+    metadata:
+      cwe: CWE-319
+      confidence: MEDIUM
+      remediation_guidance: Use HTTPS for external resources or serve the stylesheet locally.
+    pattern-regex: '(?im)^\s*@import\s+(?:url\(\s*)?["'']?http://'
+  - id: python-dynamic-sql
+    languages: [python]
+    severity: ERROR
+    message: A database call builds SQL from a formatted string.
+    metadata:
+      cwe: CWE-89
+      confidence: MEDIUM
+      remediation_guidance: Use SQL placeholders and pass parameters separately to the database driver.
+    pattern-either:
+      - pattern: $CUR.execute(f"...")
+      - pattern: $CUR.execute("..." % $VALUE)
+      - pattern: $CUR.execute("...".format(...))
+      - pattern: $CUR.execute("..." + $VALUE)
+  - id: python-shell-command
+    languages: [python]
+    severity: WARNING
+    message: A subprocess is configured to run through a shell.
+    metadata:
+      cwe: CWE-78
+      confidence: HIGH
+      remediation_guidance: Pass an argument list and keep shell disabled. Allowlist acceptable arguments.
+    pattern-either:
+      - pattern: subprocess.run(..., shell=True, ...)
+      - pattern: subprocess.Popen(..., shell=True, ...)
+      - pattern: subprocess.call(..., shell=True, ...)
+      - pattern: os.system(...)
+  - id: python-debug-configuration
+    languages: [python]
+    severity: WARNING
+    message: Application debug mode is enabled.
+    metadata:
+      cwe: CWE-489
+      confidence: MEDIUM
+      remediation_guidance: Disable debug mode in deployed configuration.
+    pattern-either:
+      - pattern: $APP.run(..., debug=True, ...)
+      - pattern: DEBUG = True
+  - id: web-dom-html-sink
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: A nonliteral value is written into an HTML rendering sink.
+    metadata:
+      cwe: CWE-79
+      confidence: MEDIUM
+      remediation_guidance: Prefer textContent. Sanitize intentionally rendered HTML with a reviewed HTML sanitizer.
+    pattern-either:
+      - patterns:
+          - pattern: $ELEMENT.innerHTML = $VALUE
+          - pattern-not: $ELEMENT.innerHTML = "..."
+      - patterns:
+          - pattern: $ELEMENT.outerHTML = $VALUE
+          - pattern-not: $ELEMENT.outerHTML = "..."
+      - patterns:
+          - pattern: document.write($VALUE)
+          - pattern-not: document.write("...")
+      - pattern: $ELEMENT.insertAdjacentHTML($POSITION, $VALUE)
+  - id: node-shell-command
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: A shell execution function receives a nonliteral command.
+    metadata:
+      cwe: CWE-78
+      confidence: MEDIUM
+      remediation_guidance: Use execFile or spawn with an argument list and shell disabled.
+    pattern-either:
+      - patterns:
+          - pattern-inside: |
+              import { exec } from "child_process";
+              ...
+          - pattern: exec($COMMAND, ...)
+          - pattern-not: exec("...", ...)
+      - patterns:
+          - pattern: $CP.exec($COMMAND, ...)
+          - pattern-not: $CP.exec("...", ...)
+  - id: web-dynamic-sql
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: A database query uses a template or concatenation to construct SQL.
+    metadata:
+      cwe: CWE-89
+      confidence: MEDIUM
+      remediation_guidance: Bind SQL parameters through the database driver.
+    pattern-either:
+      - pattern: $DB.query($PREFIX + $VALUE, ...)
+      - pattern: $DB.execute($PREFIX + $VALUE, ...)
+      - patterns:
+          - pattern: $DB.query($SQL, ...)
+          - metavariable-regex:
+              metavariable: $SQL
+              regex: '^.?[^\n]*\$\{'
+  - id: html-inline-dom-sink
+    languages: [generic]
+    paths:
+      include: ["*.html", "*.htm"]
+    severity: WARNING
+    message: An inline script writes to an HTML rendering sink.
+    metadata:
+      cwe: CWE-79
+      confidence: LOW
+      remediation_guidance: Audit the value before rendering and prefer textContent for text.
+    pattern-regex: '(?i)\b(?:innerHTML|outerHTML)\s*=|\bdocument\s*\.\s*write\s*\('
+  - id: html-insecure-script
+    languages: [generic]
+    paths:
+      include: ["*.html", "*.htm"]
+    severity: WARNING
+    message: A script is loaded over plain HTTP.
+    metadata:
+      cwe: CWE-319
+      confidence: HIGH
+      remediation_guidance: Load scripts over HTTPS and consider subresource integrity for fixed assets.
+    pattern-regex: '(?i)<script\b[^>]*\bsrc\s*=\s*["'']http://'
+  - id: config-privileged-container
+    languages: [generic]
+    paths:
+      include: ["*.yaml", "*.yml"]
+    severity: WARNING
+    message: A container configuration enables privileged execution.
+    metadata:
+      cwe: CWE-250
+      confidence: MEDIUM
+      remediation_guidance: Remove privileged mode and grant only the capabilities the workload needs.
+    pattern-regex: '(?m)^\s*privileged\s*:\s*true\b'
+  - id: terraform-legacy-tls
+    languages: [generic]
+    paths:
+      include: ["*.tf"]
+    severity: WARNING
+    message: Terraform configuration permits a legacy TLS policy.
+    metadata:
+      cwe: CWE-326
+      confidence: MEDIUM
+      remediation_guidance: Require TLS 1.2 or newer where available.
+    pattern-regex: '(?m)^\s*(?:min_protocol_version|minimum_tls_version)\s*=\s*"(?:TLSv?1(?:\.0|\.1)?)"'
+  - id: docker-unpinned-base
+    languages: [generic]
+    paths:
+      include: ["Dockerfile", "Dockerfile.*"]
+    severity: INFO
+    message: A base image uses a mutable latest tag.
+    metadata:
+      cwe: CWE-1104
+      confidence: HIGH
+      remediation_guidance: Pin the reviewed base image to a version and digest.
+    pattern-regex: '(?im)^\s*FROM\s+\S+:latest(?:\s|$)'
+  - id: go-sql-format
+    languages: [go]
+    severity: WARNING
+    message: A database query is assembled with string formatting.
+    metadata:
+      cwe: CWE-89
+      confidence: MEDIUM
+      remediation_guidance: Bind placeholders using the database driver.
+    pattern-either:
+      - pattern: $DB.Query(fmt.Sprintf(...), ...)
+      - pattern: $DB.Exec(fmt.Sprintf(...), ...)
+  - id: ruby-html-safety-bypass
+    languages: [ruby]
+    severity: WARNING
+    message: A value is marked HTML-safe without an escaping step.
+    metadata:
+      cwe: CWE-79
+      confidence: MEDIUM
+      remediation_guidance: Preserve framework escaping or sanitize intentional HTML.
+    pattern: $VALUE.html_safe
+  - id: java-dynamic-sql
+    languages: [java]
+    severity: WARNING
+    message: A database statement concatenates SQL arguments.
+    metadata:
+      cwe: CWE-89
+      confidence: MEDIUM
+      remediation_guidance: Use a prepared statement with bound values.
+    pattern-either:
+      - pattern: $STATEMENT.executeQuery($PREFIX + $VALUE)
+      - pattern: $STATEMENT.executeUpdate($PREFIX + $VALUE)

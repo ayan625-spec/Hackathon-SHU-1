@@ -1,25 +1,21 @@
-import asyncio
-import subprocess
-import json
-import os
-import tempfile
-import uuid
-from typing import List, Dict, Any
+from scanners.runtime import ScannerIssue, read_report
+from utils.process_runner import PROJECT_ROOT, resolve_tool
+
 
 class GitLeaksScanner:
-    async def scan(self, repo_path: str) -> List[Dict[str, Any]]:
-        report_path = os.path.join(tempfile.gettempdir(), f"gitleaks_{uuid.uuid4().hex}.json")
-        try:
-            cmd = ["gitleaks", "detect", "--source", repo_path, "--report-format", "json", "--report-path", report_path]
-            process = await asyncio.create_subprocess_exec(*cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            await process.communicate()
-            
-            if os.path.exists(report_path):
-                with open(report_path, "r") as f:
-                    data = json.load(f)
-                os.remove(report_path)
-                return data
-            return []
-        except Exception as e:
-            print(f"GitLeaks Error: {e}")
-            return []
+    finding_exit_codes = {23}
+
+    def scan(self, root, paths):
+        executable = resolve_tool("gitleaks")
+        if not executable:
+            raise ScannerIssue("unavailable", "Gitleaks was not found. Install it or set GITLEAKS_PATH.")
+        report, code, stderr = read_report(
+            [executable, "dir", "--config", str(PROJECT_ROOT / "scanners" / "gitleaks.toml"),
+             "--gitleaks-ignore-path", str(PROJECT_ROOT / "scanners" / "gitleaks.ignore"),
+             "--ignore-gitleaks-allow", "--redact=100", "--no-banner", "--exit-code=23",
+             "--report-format=json", "--report-path=-", "--max-archive-depth=0", root.name],
+            90, cwd=root.parent, accepted=(0, 23),
+        )
+        if not isinstance(report, list):
+            raise ValueError("Unexpected Gitleaks report")
+        return report, code, stderr, ""

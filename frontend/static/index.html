@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Security Overview | DevFlow Sentinel</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/mark.svg">
+  <link rel="stylesheet" href="/assets/console.css">
+  <!-- deployment configuration -->
+  <script src="/assets/console.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="topbar">
+    <button type="button" class="icon-button menu-toggle" id="menu-toggle" aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false">
+      <svg aria-hidden="true"><use href="/assets/icons.svg#menu"></use></svg>
+    </button>
+    <div class="breadcrumb" id="breadcrumb">Security Overview</div>
+    <button type="button" class="connection" id="connection" title="Check API connectivity">
+      <span class="connection-dot"></span><span id="connection-label">Checking API</span>
+    </button>
+  </header>
+  <aside id="sidebar" class="sidebar">
+    <a href="#overview" class="brand">
+      <img src="/assets/mark.svg" width="35" height="35" alt="">
+      <span><strong>DevFlow Sentinel</strong><small>Security workspace</small></span>
+    </a>
+    <nav id="navigation" aria-label="Workspace"></nav>
+    <div class="sidebar-footer">
+      <svg aria-hidden="true"><use href="/assets/icons.svg#database"></use></svg><span id="workspace-label">Local workspace</span>
+      <button type="button" id="sign-out" hidden>Sign out</button>
+    </div>
+  </aside>
+  <button type="button" id="nav-overlay" class="nav-overlay" aria-label="Close navigation" hidden></button>
+  <main class="workspace" id="main" tabindex="-1">
+    <div class="content" id="view"><p class="panel">Loading the security workspace…</p></div>
+  </main>
+  <dialog id="finding-detail" class="drawer" aria-labelledby="detail-title">
+    <div id="detail-content"></div>
+  </dialog>
+  <dialog id="workspace-access" aria-labelledby="access-title">
+    <h1 id="access-title">Sign in</h1>
+    <p id="access-description" class="muted" hidden>Sign in to run scans and access your private reports.</p>
+    <form id="account-form" method="post" hidden>
+      <label for="account-username">Username</label>
+      <input id="account-username" name="username" type="text" autocomplete="username" required
+        autocapitalize="none" maxlength="32" spellcheck="false" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{2,31}"
+        title="Use 3–32 letters, numbers, hyphens or underscores. Start with a letter or number.">
+      <label for="account-password">Password</label>
+      <input id="account-password" name="password" type="password" autocomplete="current-password"
+        required maxlength="128">
+      <p id="signup-help" class="small muted" hidden>Start your username with a letter or number and use 3–32 letters, numbers, hyphens or underscores. Use at least 12 characters for your password and save it somewhere safe. Email reset is unavailable.</p>
+      <button class="button primary" type="submit">Sign in</button>
+    </form>
+    <form id="access-form" method="post" hidden>
+      <label for="access-token">Workspace access token</label>
+      <input id="access-token" type="password" autocomplete="off" required maxlength="43" spellcheck="false">
+      <button class="button primary" type="submit">Sign in</button>
+    </form>
+    <p id="access-error" role="alert"></p>
+    <div id="access-options" hidden>
+      <button class="button" type="button" id="account-mode">Create an account</button>
+      <button class="button" type="button" id="token-mode">Use a workspace token</button>
+    </div>
+  </dialog>
+  <div class="announcement" id="announcement" role="status"></div>
+  <noscript><p>Enable JavaScript to use the console. The API documentation is available at <a href="/docs">/docs</a>.</p></noscript>
+</body>
+</html>

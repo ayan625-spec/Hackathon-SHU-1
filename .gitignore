@@ -2,21 +2,43 @@
 .env
 **/.env
 .env.*
-!.env.example
+!/.env.example
+!/.env.production.example
+*.pem
+*.key
+*.p12
 
 # Python
 __pycache__/
 *.py[cod]
 *.pyo
 .venv/
+.venv_backup/
 venv/
 .uv/
-uv.lock
+/.devflow-tools/
+/.vercel-static/
+/.vercel/
+node_modules/
 dist/
 build/
 *.egg-info/
 
 # Temp scan artifacts
+/data/
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+*.db
+*.db-wal
+*.db-shm
+*.log
+/browser-artifacts/
+/playwright-report/
+/test-results/
 /tmp/devflow_*
 /tmp/gitleaks_*
 
