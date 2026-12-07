@@ -43,7 +43,11 @@ def semgrep_launch():
         "next(ep for ep in distribution('semgrep').entry_points "
         "if ep.group == 'console_scripts' and ep.name == 'semgrep').load()()"
     )
-    return [*python_tool("semgrep")[:-2], "-c", entry_point]
+    command = python_tool("semgrep", entry_point=entry_point)
+    if os.getenv("DEVFLOW_VERCEL") == "1":
+        # The native CLI delegates these scan flags to pysemgrep, whose console script Vercel omits.
+        command.append("--legacy")
+    return command
 
 
 class SemgrepScanner:

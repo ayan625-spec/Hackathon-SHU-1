@@ -25,6 +25,7 @@ const state = {page:"overview",report:null,selected:null,history:[],loaded:false
 const activeScanKey = "devflow-active-scan";
 const apiOrigin = globalThis.DEVFLOW_API_ORIGIN || "";
 let accessToken = "";
+let workspaceOpen = false;
 const esc = value => String(value ?? "").replace(/[&<>"']/g, letter =>
   ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[letter]);
 const title = value => value ? value[0].toUpperCase() + value.slice(1) : "";
@@ -304,6 +305,9 @@ async function apiResponse(url,options={}) {
   if (apiOrigin && accessToken) headers.set("Authorization", "Bearer " + accessToken);
   const response = await fetch(apiOrigin + url,{...request,headers,redirect:"error",signal:AbortSignal.timeout(timeout)});
   if (!response.ok) {
+    if (apiOrigin && workspaceOpen && response.status === 401 && !url.startsWith("/api/auth/")) {
+      location.reload();
+    }
     let error;
     try { error = (await response.json()).detail; } catch { /* Retain the HTTP status. */ }
     if (Array.isArray(error)) error = error[0]?.msg?.replace(/^Value error, /,"");
@@ -322,11 +326,7 @@ async function connection() {
     await api(apiOrigin ? "/api/settings" : "/health");
     $("#connection").dataset.state = "online";
     $("#connection-label").textContent = "API connected";
-  } catch (error) {
-    if (apiOrigin && error.status === 401) {
-      location.reload();
-      return;
-    }
+  } catch {
     $("#connection").dataset.state = "offline";
     $("#connection-label").textContent = "API unreachable";
   }
@@ -555,32 +555,125 @@ function startConsole() {
   if (active) resumeJob(active);
 }
 
-if (apiOrigin) {
+async function startCloudConsole() {
+  const dialog = $("#workspace-access");
+  const accountForm = $("#account-form");
+  const tokenForm = $("#access-form");
+  const signOut = $("#sign-out");
+  const errorMessage = $("#access-error");
+  const modeButton = $("#account-mode");
+  const tokenButton = $("#token-mode");
+  const accountPassword = $("#account-password");
+  let mode = "token";
+  let busy = false;
+  let visitorAccounts = false;
+  const sessionEvents = apiOrigin === location.origin && "BroadcastChannel" in window
+    ? new BroadcastChannel("devflow-account-session") : null;
+
+  function setMode(next) {
+    mode = next;
+    const signup = next === "signup";
+    const token = next === "token";
+    const label = signup ? "Create account" : "Sign in";
+    $("#access-title").textContent = token && visitorAccounts ? "Workspace token" : label;
+    accountForm.querySelector("button").textContent = label;
+    $("#access-description").hidden = next !== "login";
+    $("#signup-help").hidden = !signup;
+    accountForm.hidden = token;
+    tokenForm.hidden = !token;
+    modeButton.hidden = token;
+    modeButton.textContent = signup ? "Back to sign in" : "Create an account";
+    tokenButton.textContent = token ? "Use username and password" : "Use a workspace token";
+    accountPassword.autocomplete = signup ? "new-password" : "current-password";
+    accountPassword.minLength = signup ? 12 : 0;
+    accountPassword.value = "";
+    $("#access-token").value = "";
+    errorMessage.textContent = "";
+    if (dialog.open) (token ? $("#access-token") : $("#account-username")).focus();
+  }
+
+  function enterWorkspace() {
+    workspaceOpen = true;
+    if (dialog.open) dialog.close();
+    signOut.hidden = false;
+    startConsole();
+    $("#main").focus();
+  }
+
   $("#workspace-label").textContent = "Cloud workspace";
   $("#connection-label").textContent = "Sign in required";
-  $("#workspace-access").addEventListener("cancel",event => event.preventDefault());
-  $("#workspace-access").showModal();
-  $("#access-form").addEventListener("submit",async event => {
+  dialog.addEventListener("cancel",event => event.preventDefault());
+  sessionEvents?.addEventListener("message",() => {
+    if (!accessToken) location.reload();
+  });
+  window.addEventListener("pageshow",event => { if (event.persisted) location.reload(); });
+
+  async function submitAccess(event) {
     event.preventDefault();
+    if (busy) return;
+    busy = true;
     const button = event.currentTarget.querySelector("button");
-    button.disabled = true;
-    $("#access-error").textContent = "";
-    accessToken = $("#access-token").value.trim();
+    for (const control of [button,modeButton,tokenButton]) control.disabled = true;
+    errorMessage.textContent = "";
+    if (mode === "token") accessToken = $("#access-token").value.trim();
     try {
-      state.settings = await api("/api/settings");
-      $("#access-token").value = "";
-      $("#workspace-access").close();
-      $("#sign-out").hidden = false;
-      startConsole();
+      if (mode === "token") {
+        state.settings = await api("/api/settings");
+      } else {
+        await post("/api/auth/" + mode,{username:$("#account-username").value,password:accountPassword.value});
+        storedJob(null);
+        sessionEvents?.postMessage("changed");
+      }
+      event.target.reset();
+      enterWorkspace();
     } catch (error) {
       accessToken = "";
-      $("#access-error").textContent = error.message;
-    } finally { button.disabled = false; }
+      errorMessage.textContent = error.message;
+    } finally {
+      busy = false;
+      for (const control of [button,modeButton,tokenButton]) control.disabled = false;
+    }
+  }
+
+  accountForm.addEventListener("submit",submitAccess);
+  tokenForm.addEventListener("submit",submitAccess);
+  modeButton.addEventListener("click",() => setMode(mode === "signup" ? "login" : "signup"));
+  tokenButton.addEventListener("click",() => setMode(mode === "token" ? "login" : "token"));
+  signOut.addEventListener("click",async () => {
+    signOut.disabled = true;
+    try {
+      if (!accessToken) {
+        await post("/api/auth/logout",{});
+        sessionEvents?.postMessage("changed");
+      }
+      storedJob(null);
+      location.hash = "";
+      location.reload();
+    } catch (error) {
+      $("#announcement").textContent = "Sign-out failed. " + error.message;
+      signOut.disabled = false;
+    }
   });
-  $("#sign-out").addEventListener("click",() => {
-    storedJob(null);
-    location.reload();
-  });
+
+  if (apiOrigin === location.origin) {
+    try {
+      visitorAccounts = (await api("/api/auth/methods")).accounts === true;
+      if (visitorAccounts) {
+        state.settings = await api("/api/settings");
+        enterWorkspace();
+        return;
+      }
+    } catch (error) {
+      if (error.status !== 401) $("#connection-label").textContent = "Account service unavailable";
+    }
+  }
+  $("#access-options").hidden = !visitorAccounts;
+  setMode(visitorAccounts ? "login" : "token");
+  dialog.showModal();
+}
+
+if (apiOrigin) {
+  startCloudConsole();
 } else {
   startConsole();
 }

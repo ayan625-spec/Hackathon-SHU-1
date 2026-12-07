@@ -52,12 +52,14 @@ p { margin:0; line-height:1.55; }
 .sidebar-footer button { margin-left:auto; border:0; padding:0; background:none; color:inherit; text-decoration:underline; }
 #workspace-access { width:min(420px, calc(100% - 32px)); border:1px solid var(--border); border-radius:8px; padding:24px; color:var(--text); }
 #workspace-access::backdrop { background:rgb(20 42 46 / 64%); }
-#access-form { display:grid; gap:12px; }
-#access-form h1, #access-error { margin:0; }
-#access-form input { width:100%; padding:8px 12px; border:1px solid var(--control-border); border-radius:6px; }
-#access-error { color:var(--critical); }
+#workspace-access form { display:grid; gap:10px; margin-top:16px; }
+#workspace-access h1, #signup-help { margin:0; }
+#access-description { margin:6px 0 0; }
+#workspace-access input { width:100%; padding:8px 12px; border:1px solid var(--control-border); border-radius:6px; }
+#access-error { color:var(--critical); margin:12px 0 0; }
 #access-error:empty { display:none; }
-#access-form button { justify-self:start; }
+#workspace-access form button { justify-self:start; }
+#access-options { display:flex; flex-wrap:wrap; gap:8px; margin-top:16px; }
 .workspace { margin-left:var(--sidebar); padding:calc(var(--header) + 30px) 32px 44px; }
 .content { max-width:1330px; margin:auto; }
 .page-heading { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; margin-bottom:24px; }

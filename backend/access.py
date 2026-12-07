@@ -5,12 +5,15 @@ import os
 import re
 import secrets
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from threading import Lock
 from urllib.parse import urlsplit
 
+from starlette.exceptions import HTTPException
 from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse
+
+from backend.accounts import PUBLIC_ACCOUNT_ROUTES, SESSION_COOKIE
 
 
 def production_mode():
@@ -47,10 +50,11 @@ def access_keys():
 
 
 class ProductionAccess:
-    def __init__(self, app, keys):
+    def __init__(self, app, keys, accounts=None):
         self.app = app
         self.keys = keys
-        self.times = {}
+        self.accounts = accounts
+        self.times = OrderedDict()
         self.lock = Lock()
         self.expensive_requests = asyncio.Semaphore(2)
 
@@ -75,7 +79,11 @@ class ProductionAccess:
         with self.lock:
             queues = []
             for name, limit, window in policies:
-                queue = self.times.setdefault((owner, name), deque())
+                key = (owner, name)
+                queue = self.times.setdefault(key, deque())
+                self.times.move_to_end(key)
+                if len(self.times) > 4096:
+                    self.times.popitem(last=False)
                 while queue and queue[0] <= now - window:
                     queue.popleft()
                 if len(queue) >= limit:
@@ -90,19 +98,40 @@ class ProductionAccess:
             await self.app(scope, receive, send)
             return
         request = Request(scope, receive)
-        owner = self.authenticate(request.headers.get("authorization", ""))
-        if owner is None:
-            response = JSONResponse({"detail": "A valid workspace access token is required."}, 401,
-                                    headers={"WWW-Authenticate": "Bearer", "Cache-Control": "no-store"})
-            await response(scope, receive, send)
-            return
-        request.state.owner = owner
-        retry = self.rate_limit(owner, scope["path"].rstrip("/"), request.method)
-        if retry:
-            response = JSONResponse({"detail": "Request limit reached. Try again later."}, 429,
-                                    headers={"Retry-After": str(retry), "Cache-Control": "no-store"})
-            await response(scope, receive, send)
-            return
+        path = scope["path"]
+        public_account = self.accounts and (request.method, path) in PUBLIC_ACCOUNT_ROUTES
+        authorization = request.headers.get("authorization")
+        session = request.cookies.get(SESSION_COOKIE) if self.accounts and authorization is None else None
+        if (public_account or session) and request.method not in {"GET", "HEAD"}:
+            if request.headers.get("origin") != self.accounts.origin:
+                response = JSONResponse({"detail": "Open the console on its official site and try again."}, 403,
+                                        headers={"Cache-Control": "no-store"})
+                await response(scope, receive, send)
+                return
+        if not public_account:
+            owner = self.authenticate(authorization or "")
+            if session:
+                try:
+                    owner = await self.accounts.owner(session)
+                except HTTPException as error:
+                    response = JSONResponse({"detail": error.detail}, error.status_code,
+                                            headers={**(error.headers or {}), "Cache-Control": "no-store"})
+                    await response(scope, receive, send)
+                    return
+            if owner is None:
+                detail = ("Sign in to access this workspace." if self.accounts and authorization is None
+                          else "A valid workspace access token is required.")
+                response = JSONResponse({"detail": detail}, 401,
+                                        headers={"WWW-Authenticate": "Bearer", "Cache-Control": "no-store"})
+                await response(scope, receive, send)
+                return
+            request.state.owner = owner
+            retry = self.rate_limit(owner, path.rstrip("/"), request.method)
+            if retry:
+                response = JSONResponse({"detail": "Request limit reached. Try again later."}, 429,
+                                        headers={"Retry-After": str(retry), "Cache-Control": "no-store"})
+                await response(scope, receive, send)
+                return
         app_receive = receive
         if request.method == "POST":
             body = bytearray()
@@ -133,7 +162,6 @@ class ProductionAccess:
                 return {"type": "http.request", "body": bytes(body)}
 
             app_receive = replay
-        path = scope["path"]
         expensive = path == "/api/remediate" or (request.method == "GET" and path.startswith("/api/scans/")
                                                  and not path.endswith("/status"))
         if not expensive:

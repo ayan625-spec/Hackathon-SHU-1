@@ -5,6 +5,7 @@ import sys
 import tempfile
 import time
 from dataclasses import dataclass
+from importlib.util import find_spec
 from pathlib import Path
 from threading import Event
 
@@ -56,8 +57,22 @@ def resolve_tool(name):
     return None
 
 
-def python_tool(name):
-    return [sys.executable, "-I", "-X", "utf8", "-m", name]
+def python_tool(name, *, entry_point=None):
+    command = [sys.executable, "-I", "-X", "utf8"]
+    if os.getenv("DEVFLOW_VERCEL") == "1":
+        package = find_spec(name)
+        if package and package.origin:
+            vendor = str(Path(package.origin).resolve().parent.parent)
+            if entry_point is None:
+                entry_point = (
+                    "import runpy\n"
+                    f"runpy.run_module({name!r}, run_name='__main__', alter_sys=True)"
+                )
+            # Vercel adds bundled packages to the app's sys.path, but isolated children start without it.
+            entry_point = f"import sys\nsys.path.append({vendor!r})\n{entry_point}"
+    if entry_point is not None:
+        return [*command, "-c", entry_point]
+    return [*command, "-m", name]
 
 
 def native_command(*command):

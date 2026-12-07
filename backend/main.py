@@ -26,6 +26,7 @@ if __package__ in {None, ""}:
 from app_db.database import AppwriteDatabase, ScanDatabase
 from app_db.cloud import AppwriteReportDatabase, CloudStorageError
 from app_db.serverless import ServerlessScanDatabase
+from backend.accounts import AccountSessions
 from backend.access import ProductionAccess, access_keys, allowed_origins, production_mode
 from backend.models.scan_models import ScanRequest, ScanResult
 from scanners.runtime import ScannerIssue
@@ -98,7 +99,12 @@ async def response_headers(request, call_next):
 
 
 if production:
-    app.add_middleware(ProductionAccess, keys=access_keys())
+    accounts = None
+    if serverless and (account_origin := os.getenv("DEVFLOW_ACCOUNT_ORIGIN")):
+        accounts = AccountSessions(str(database.client.base_url).rstrip("/"),
+                                   os.environ["APPWRITE_PROJECT_ID"], account_origin)
+        app.include_router(accounts.routes())
+    app.add_middleware(ProductionAccess, keys=access_keys(), accounts=accounts)
 app.add_middleware(CORSMiddleware, allow_origins=[] if serverless else allowed_origins(production), allow_methods=["GET", "POST"],
                    allow_headers=["Authorization", "Content-Type"], expose_headers=["Retry-After", "Content-Disposition"])
 

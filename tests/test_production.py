@@ -11,13 +11,15 @@ from unittest.mock import patch
 import httpx
 from fastapi.testclient import TestClient
 
+from backend.accounts import AccountSessions, SESSION_COOKIE
+
 
 ORIGIN = "https://console.example.invalid"
 OWNER = "maintainer"
 TOKENS = {OWNER: "m" * 43, "reviewer": "r" * 43}
 
 
-def production_api(origin=ORIGIN):
+def production_api(origin=ORIGIN, **extra_config):
     config = {
         "DEVFLOW_MODE": "production", "ALLOWED_ORIGINS": origin,
         "DEVFLOW_ACCESS_KEYS": json.dumps({
@@ -26,6 +28,7 @@ def production_api(origin=ORIGIN):
         "APPWRITE_ENDPOINT": "https://database.example.invalid/v1", "APPWRITE_PROJECT_ID": "project",
         "APPWRITE_DATABASE_ID": "db", "APPWRITE_SCANS_TABLE_ID": "scans", "APPWRITE_REPORTS_BUCKET_ID": "reports",
         "APPWRITE_API_KEY": "mock-provider-key", "GEMINI_API_KEY": "", "GEMINI_MODEL": "", "DEVFLOW_SCAN_WORKERS": "1",
+        **extra_config,
     }
     spec = importlib.util.spec_from_file_location("production_verification_api", Path("backend/main.py"))
     module = importlib.util.module_from_spec(spec)
@@ -158,6 +161,48 @@ class ProductionTests(unittest.TestCase):
             self.assertEqual(limited.status_code, 429)
             self.assertIn("retry-after", limited.headers)
             self.assertEqual(client.post("/api/scans", headers=self.other, json={}).status_code, 422)
+
+    def test_visitor_cookie_is_origin_bound_and_isolated_from_the_bearer_owner(self):
+        api = production_api(DEVFLOW_VERCEL="1", DEVFLOW_ACCOUNT_ORIGIN=ORIGIN)
+        api.database.client.close()
+        row_id = "a" * 32
+        self.appwrite.rows[row_id] = {"$id": row_id, "owner": OWNER, "status": "complete",
+                                      "scanned_at": "2026-12-07T00:00:00.000+00:00"}
+        api.database.client = self.api.database.client
+        session = "a" * 48
+        account = {"$id": "dv-" + "1" * 32, "email": "visitor@accounts.devflow-sentinel.invalid",
+                   "registration": "2026-12-07T00:00:00.000+00:00"}
+        credentials = {"username": "Visitor", "password": "long-demo-password"}
+
+        async def provider(_provider, method, path, **kwargs):
+            if (method, path) == ("POST", "/account/sessions/email"):
+                return httpx.Response(201, headers={"Set-Cookie": f"a_session_project={session}"},
+                                      request=httpx.Request(method, "https://database.example.invalid/v1" + path))
+            self.assertEqual(kwargs["session"], session)
+            if method == "DELETE":
+                return httpx.Response(204)
+            self.assertEqual((method, path), ("GET", "/account"))
+            return httpx.Response(200, json=account)
+
+        with TestClient(api.app, base_url=ORIGIN) as client, patch.object(AccountSessions, "request", provider):
+            self.assertEqual(client.get("/api/auth/methods").json(), {"accounts": True})
+            self.assertEqual(client.post("/api/auth/login", json=credentials).status_code, 403)
+            response = client.post("/api/auth/login", json=credentials, headers={"Origin": ORIGIN})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), {"signed_in": True})
+            cookie = response.headers["set-cookie"].lower()
+            for attribute in ("secure", "httponly", "samesite=lax", "path=/"):
+                self.assertIn(attribute, cookie)
+            self.assertEqual(client.cookies.get(SESSION_COOKIE), session)
+            self.assertEqual(client.get("/api/scans").json(), [])
+            self.assertEqual(client.get(f"/api/scans/{row_id}/status").status_code, 404)
+            self.assertEqual(client.get("/api/scans", headers=self.owner).json()[0]["id"], row_id)
+            self.assertEqual(client.get("/api/scans", headers={"Authorization": "Bearer invalid"}).status_code, 401)
+            self.assertEqual(client.post("/api/scans", json={}).status_code, 403)
+            response = client.post("/api/auth/logout", headers={"Origin": ORIGIN})
+            self.assertEqual(response.status_code, 200)
+            self.assertNotIn(SESSION_COOKIE, client.cookies)
+            self.assertEqual(client.get("/api/scans").status_code, 401)
 
     def test_report_upload_uses_appwrite_chunk_offsets_and_file_id(self):
         from app_db.cloud import CHUNK_SIZE

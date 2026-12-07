@@ -30,6 +30,7 @@ def configure_native_tools():
                 shutil.rmtree(pending)
     os.environ.update(
         DEVFLOW_MODE="production", DEVFLOW_VERCEL="1", DEVFLOW_PROCESS_LIMITS="1", TMPDIR=str(scratch),
+        PATH=os.pathsep.join((str(location / "bin"), os.environ.get("PATH", os.defpath))),
         GIT_PATH=str(location / "bin" / "git"), NODE_PATH=str(location / "bin" / "node"),
         GITLEAKS_PATH=str(location / "bin" / "gitleaks"), OSV_SCANNER_PATH=str(location / "bin" / "osv-scanner"),
         DEVFLOW_TYPESCRIPT_PATH=str(location / "typescript" / "lib" / "typescript.js"),
